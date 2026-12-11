@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -xeuo pipefail
+
+# OpenSUSE handles /etc/ssl correctly (no absolute symlinks), which breaks factory symlinks because `../..` -> `/usr/share/factory` instead of `/`
+
+ln -sf /var/lib/ca-certificates/ca-bundle.pem /etc/ssl/ca-bundle.pem
+ln -sf /var/lib/ca-certificates/pem /etc/ssl/certs
+ln -sf /var/lib/ca-certificates/ca-bundle.pem /usr/share/factory/etc/ssl/ca-bundle.pem
+ln -sf /var/lib/ca-certificates/pem /usr/share/factory/etc/ssl/certs

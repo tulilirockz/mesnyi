@@ -1,0 +1,140 @@
+just := just_executable()
+
+gen-images:
+    #!/usr/bin/env bash
+    # This is so we have around 5~ images so we can publish them to the registries/update off of them
+    for _ in $(seq 1 5) ; do
+        mkosi build -C ./oras-proxy-test-image -B
+    done
+
+upload:
+    #!/usr/bin/env bash
+    set -x
+    # Testing specifically /usr because thats the _Base_ of everything, lets see if that works specifically FOR NOW
+
+    IMAGE_REGISTRY="${IMAGE_REGISTRY:-localhost:5005/optest}"
+
+    # Components!
+    find oras-proxy-test-image/mkosi.output/ -iname "*_*_*_*\.raw*" -not -iname "*\.usr*\.raw*" | while IFS= read -r ARTIFACT ; do
+        # %M_@v_%a.efi
+
+        PARSEABLE_ARTIFACT="$(basename "${ARTIFACT}")"
+        COMPONENT_NAME_FULL="$(cut -f2 -d_ <<< "${PARSEABLE_ARTIFACT}")"
+        IMAGE_VERSION="$(cut -f3 -d_ <<< "${PARSEABLE_ARTIFACT}")"
+        IMAGE_ARCHITECTURE="$(cut -f4 -d_ <<< "${PARSEABLE_ARTIFACT}" | cut -f1 -d.)"
+
+        NON_SYSTEMD_IMAGE_ARCHITECTURE="$(tr - _ <<< "${IMAGE_ARCHITECTURE}" | sed 's/arm/aarch/')"
+        pushd "$(dirname ${ARTIFACT})"
+        # Any other UKIs will be determined by `uki_${COMPONENT_NAME_HERE}`
+        oras push --artifact-platform "linux/${NON_SYSTEMD_IMAGE_ARCHITECTURE}" "${IMAGE_REGISTRY}/${COMPONENT_NAME_FULL}:${IMAGE_VERSION}_${IMAGE_ARCHITECTURE}" "${PARSEABLE_ARTIFACT}"
+        popd
+    done
+
+    find oras-proxy-test-image/mkosi.output/ -iname "*\.efi*" | while IFS= read -r ARTIFACT ; do
+        # %M_@v_%a.efi
+
+        PARSEABLE_ARTIFACT="$(basename "${ARTIFACT}")"
+        IMAGE_VERSION="$(cut -f2 -d_ <<< "${PARSEABLE_ARTIFACT}")"
+        IMAGE_ARCHITECTURE="$(cut -f3 -d_ <<< "${PARSEABLE_ARTIFACT}" | cut -f1 -d.)"
+
+        NON_SYSTEMD_IMAGE_ARCHITECTURE="$(tr - _ <<< "${IMAGE_ARCHITECTURE}" | sed 's/arm/aarch/')"
+        pushd "$(dirname ${ARTIFACT})"
+        # Any other UKIs will be determined by `uki_${COMPONENT_NAME_HERE}`
+        oras push --artifact-platform "linux/${NON_SYSTEMD_IMAGE_ARCHITECTURE}" "${IMAGE_REGISTRY}/uki:${IMAGE_VERSION}_${IMAGE_ARCHITECTURE}" "${PARSEABLE_ARTIFACT}"
+        popd
+    done
+
+    find oras-proxy-test-image/mkosi.output/ -iname "*\.usr*\.raw*" | while IFS= read -r ARTIFACT ; do
+        # %M_@v_%a.usr-%a.@u.raw
+
+        PARSEABLE_ARTIFACT="$(basename "${ARTIFACT}")"
+        IMAGE_VERSION="$(cut -f2 -d_ <<< "${PARSEABLE_ARTIFACT}")"
+        IMAGE_ARCHITECTURE="$(cut -f3 -d_ <<< "${PARSEABLE_ARTIFACT}" | cut -f1 -d.)"
+        COMPONENT_NAME_FULL="$(cut -f3 -d_ <<< "${PARSEABLE_ARTIFACT}" | cut -f2 -d. | sed "s/-${IMAGE_ARCHITECTURE}//")"
+        GUID_PARTITION="$(cut -f3 -d_ <<< "${PARSEABLE_ARTIFACT}" | cut -f3 -d.)"
+
+        NON_SYSTEMD_IMAGE_ARCHITECTURE="$(tr - _ <<< "${IMAGE_ARCHITECTURE}" | sed 's/arm/aarch/')"
+        pushd "$(dirname ${ARTIFACT})"
+        oras push --artifact-platform "linux/${NON_SYSTEMD_IMAGE_ARCHITECTURE}" "${IMAGE_REGISTRY}/${COMPONENT_NAME_FULL}:${IMAGE_VERSION}_${IMAGE_ARCHITECTURE}_${GUID_PARTITION}" "${PARSEABLE_ARTIFACT}"
+        popd
+    done
+    # Sample out: Pushed [registry] localhost:5005/usr:20261203022733703273514_x86-64_7bc08955ede3246bc0cf785b91b41370
+
+generate-shasums $KEY_TO_BE_USED $PASSPHRASE_KEY $TARGET_DIR="../../cache":
+    #!/usr/bin/env bash
+    set -xeuo pipefail
+    TARGET_DIR_REALPATH="$(realpath "${TARGET_DIR}")"
+    mkdir -p "${TARGET_DIR_REALPATH}"
+    pushd ./oras-proxy-test-image/mkosi.output/
+    sha256sum *.usr*.raw* *.efi* *_*_*_*.raw* | tee -a "${TARGET_DIR_REALPATH}/SHA256SUMS"
+    popd
+
+    INTERACTIVE_RUN="${INTERACTIVE_RUN:-0}"
+    if [ "${INTERACTIVE_RUN}" == 0 ] ; then
+        NON_INTERACTIVE_ARGUMENTS=( "--batch" "--passphrase" "${PASSPHRASE_KEY}" "--pinentry-mode" "loopback" "--no-tty" )
+    fi
+
+    gpg ${NON_INTERACTIVE_ARGUMENTS[*]} --yes --output "./cache/SHA256SUMS.gpg" --local-user "${KEY_TO_BE_USED}" --detach-sign "${TARGET_DIR_REALPATH}/SHA256SUMS"
+
+upload-shasums $TARGET_DIR="./cache":
+    #!/usr/bin/env bash
+    set -xeuo pipefail
+    IMAGE_REGISTRY="${IMAGE_REGISTRY:-localhost:5005/optest}"
+    pushd "${TARGET_DIR}"
+    oras push "${IMAGE_REGISTRY}/sha256sums:latest" SHA256SUMS
+    oras push "${IMAGE_REGISTRY}/sha256sums-gpg:latest" SHA256SUMS.gpg
+    oras push "${IMAGE_REGISTRY}/sha256sums-sha256-asc:latest" SHA256SUMS.gpg
+    popd
+
+
+registry:
+    "${CONTAINER_MANAGER:-podman}" run -d --name "${1:-"registry"}" -p "${2:-"5005"}:5000" "${3:-docker.io/distribution/distribution:latest}"
+
+# This is so updatectl works ootb
+generate-pubring $KEY_TO_BE_USED $PASSPHRASE_KEY:
+    #!/usr/bin/env bash
+    set -xeuo pipefail
+    PUBKEY="$(mktemp)"
+    INTERACTIVE_RUN="${INTERACTIVE_RUN:-1}"
+    if [ "${INTERACTIVE_RUN}" == 0 ] ; then
+        NON_INTERACTIVE_ARGUMENTS=( "--batch" "--passphrase" "${PASSPHRASE_KEY}" "--pinentry-mode" "loopback" "--no-tty")
+    fi
+    gpg ${NON_INTERACTIVE_ARGUMENTS} --yes --output "${PUBKEY}" --export "${KEY_TO_BE_USED}"
+    gpg ${NON_INTERACTIVE_ARGUMENTS} --yes --no-default-keyring --keyring oras-proxy-test-image/mkosi.extra/usr/lib/systemd/import-pubring.pgp --import "${PUBKEY}"
+
+iterate-all $KEY_TO_BE_USED:
+    {{ just }} generate-pubring "${KEY_TO_BE_USED}"
+    {{ just }} gen-images
+    {{ just }} upload
+    {{ just }} upload-shasums "${KEY_TO_BE_USED}"
+
+increment-shasums $KEY_TO_BE_USED $PASSPHRASE_KEY:
+    #!/usr/bin/env bash
+    set -x
+
+    SHASUMS_FILE_DIR="$(mktemp -d)"
+    trap 'rm -rf $SHASUMS_FILE_DIR' EXIT
+
+    {{ just }} generate-shasums "${KEY_TO_BE_USED}" "${PASSPHRASE_KEY}" "${SHASUMS_FILE_DIR}"
+    mkdir -p "${SHASUMS_FILE_DIR}/remote" "${SHASUMS_FILE_DIR}/final"
+
+    IMAGE_REGISTRY="${IMAGE_REGISTRY:-localhost:5005/optest}"
+    pushd "${SHASUMS_FILE_DIR}/remote"
+    oras pull "${IMAGE_REGISTRY}/sha256sums:latest" || true
+    popd
+
+    cat "${SHASUMS_FILE_DIR}/remote/SHA256SUMS" "${SHASUMS_FILE_DIR}/SHA256SUMS" >> "${SHASUMS_FILE_DIR}/final/SHA256SUMS" 2>/dev/null
+
+    INTERACTIVE_RUN="${INTERACTIVE_RUN:-0}"
+    if [ "${INTERACTIVE_RUN}" == 0 ] ; then
+        NON_INTERACTIVE_ARGUMENTS=( "--batch" "--passphrase" "${PASSPHRASE_KEY}" "--pinentry-mode" "loopback" "--no-tty")
+    fi
+
+    gpg ${NON_INTERACTIVE_ARGUMENTS[*]} --output "${SHASUMS_FILE_DIR}/final/SHA256SUMS.gpg" --local-user "${KEY_TO_BE_USED}" --detach-sign "${SHASUMS_FILE_DIR}/final/SHA256SUMS"
+
+    pushd "${SHASUMS_FILE_DIR}/final"
+    stat SHA256SUMS SHA256SUMS.gpg || exit 1
+    oras push "${IMAGE_REGISTRY}/sha256sums:latest" SHA256SUMS
+    oras push "${IMAGE_REGISTRY}/sha256sums-gpg:latest" SHA256SUMS.gpg
+    oras push "${IMAGE_REGISTRY}/sha256sums-sha256-asc:latest" SHA256SUMS.gpg
+    popd
