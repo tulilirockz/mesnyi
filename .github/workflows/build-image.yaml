@@ -1,0 +1,32 @@
+name: Build Mesnyi
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+on:
+  push:
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "0 1 * * TUE"
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/reusable-build-ddi.yaml
+    secrets: inherit
+    with:
+      image-name: mesnyi
+      platforms: amd64,arm64
+      image-description: "Homeserver DDI image"
+      image-license: "BSD-3-Clause"
+      checksum-key-id: "59041CC415FFDB147CE3959495B62ED3354A4083"
+      publish: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}

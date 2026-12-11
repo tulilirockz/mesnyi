@@ -1,12 +1,5 @@
 just := just_executable()
 
-gen-images:
-    #!/usr/bin/env bash
-    # This is so we have around 5~ images so we can publish them to the registries/update off of them
-    for _ in $(seq 1 5) ; do
-        mkosi build -C ./oras-proxy-test-image -B
-    done
-
 upload:
     #!/usr/bin/env bash
     set -x
@@ -15,7 +8,7 @@ upload:
     IMAGE_REGISTRY="${IMAGE_REGISTRY:-localhost:5005/optest}"
 
     # Components!
-    find oras-proxy-test-image/mkosi.output/ -iname "*_*_*_*\.raw*" -not -iname "*\.usr*\.raw*" | while IFS= read -r ARTIFACT ; do
+    find mkosi.output/ -iname "*_*_*_*\.raw*" -not -iname "*\.usr*\.raw*" | while IFS= read -r ARTIFACT ; do
         # %M_@v_%a.efi
 
         PARSEABLE_ARTIFACT="$(basename "${ARTIFACT}")"
@@ -30,7 +23,7 @@ upload:
         popd
     done
 
-    find oras-proxy-test-image/mkosi.output/ -iname "*\.efi*" | while IFS= read -r ARTIFACT ; do
+    find mkosi.output/ -iname "*\.efi*" | while IFS= read -r ARTIFACT ; do
         # %M_@v_%a.efi
 
         PARSEABLE_ARTIFACT="$(basename "${ARTIFACT}")"
@@ -44,7 +37,7 @@ upload:
         popd
     done
 
-    find oras-proxy-test-image/mkosi.output/ -iname "*\.usr*\.raw*" | while IFS= read -r ARTIFACT ; do
+    find mkosi.output/ -iname "*\.usr*\.raw*" | while IFS= read -r ARTIFACT ; do
         # %M_@v_%a.usr-%a.@u.raw
 
         PARSEABLE_ARTIFACT="$(basename "${ARTIFACT}")"
@@ -65,7 +58,7 @@ generate-shasums $KEY_TO_BE_USED $PASSPHRASE_KEY $TARGET_DIR="../../cache":
     set -xeuo pipefail
     TARGET_DIR_REALPATH="$(realpath "${TARGET_DIR}")"
     mkdir -p "${TARGET_DIR_REALPATH}"
-    pushd ./oras-proxy-test-image/mkosi.output/
+    pushd ./mkosi.output/
     sha256sum *.usr*.raw* *.efi* *_*_*_*.raw* | tee -a "${TARGET_DIR_REALPATH}/SHA256SUMS"
     popd
 
@@ -100,7 +93,7 @@ generate-pubring $KEY_TO_BE_USED $PASSPHRASE_KEY:
         NON_INTERACTIVE_ARGUMENTS=( "--batch" "--passphrase" "${PASSPHRASE_KEY}" "--pinentry-mode" "loopback" "--no-tty")
     fi
     gpg ${NON_INTERACTIVE_ARGUMENTS} --yes --output "${PUBKEY}" --export "${KEY_TO_BE_USED}"
-    gpg ${NON_INTERACTIVE_ARGUMENTS} --yes --no-default-keyring --keyring oras-proxy-test-image/mkosi.extra/usr/lib/systemd/import-pubring.pgp --import "${PUBKEY}"
+    gpg ${NON_INTERACTIVE_ARGUMENTS} --yes --no-default-keyring --keyring mkosi.extra/usr/lib/systemd/import-pubring.pgp --import "${PUBKEY}"
 
 iterate-all $KEY_TO_BE_USED:
     {{ just }} generate-pubring "${KEY_TO_BE_USED}"
